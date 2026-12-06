@@ -2,9 +2,10 @@
 # Wazuh agent installer for Linux (Debian/Ubuntu and Fedora/RHEL family; x86_64 and arm64).
 # Installs one exact agent version, checked by SHA-256, and enrols it with your Wazuh server.
 #
+#   curl -fsSL <raw-url>/install.sh | sudo bash
 #   curl -fsSL <raw-url>/install.sh | sudo bash -s -- <server-address> [agent-name]
 #
-# It asks for the agent name (if not given) and the enrolment password.
+# It asks for the server address and the agent name (if not given) and the enrolment password.
 # Nothing about your network and no secret is stored in this file.
 set -euo pipefail
 
@@ -14,10 +15,10 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 MANAGER="${1:-}"; NAME="${2:-}"
 [ "$(id -u)" = 0 ] || die "run this with sudo"
-[ -n "$MANAGER" ] || die "usage: ... | sudo bash -s -- <server-address> [agent-name]"
-[[ "$MANAGER" =~ ^[A-Za-z0-9.:-]{1,253}$ ]] || die "server address looks wrong: $MANAGER"
 [ ! -e /var/ossec ] || die "/var/ossec already exists: a Wazuh agent or server is already installed here"
 [ -r /dev/tty ] || die "no terminal to ask questions on"
+[ -n "$MANAGER" ] || read -r -p "Address of your Wazuh server: " MANAGER </dev/tty
+[[ "$MANAGER" =~ ^[A-Za-z0-9.:-]{1,253}$ ]] || die "server address looks wrong: $MANAGER"
 
 case "$(uname -m)" in
   x86_64)        ARCH=x86_64 ;;

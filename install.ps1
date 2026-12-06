@@ -3,13 +3,14 @@ Wazuh agent installer for Windows. Installs one exact agent version, checked by
 signature and SHA-256, and enrols it with your Wazuh server.
 
 Run in PowerShell as Administrator:
+  & ([scriptblock]::Create((irm <raw-url>/install.ps1)))
   & ([scriptblock]::Create((irm <raw-url>/install.ps1))) -Manager <server-address>
 
-It asks for the agent name and the enrolment password.
+It asks for the server address (if not given), the agent name and the enrolment password.
 Nothing about your network and no secret is stored in this file.
 #>
 param(
-  [Parameter(Mandatory = $true)][string]$Manager,
+  [string]$Manager,
   [string]$Name
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,7 @@ $Dir = 'C:\Program Files (x86)\ossec-agent'
 
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this in PowerShell as Administrator.' }
+if (-not $Manager) { $Manager = Read-Host 'Address of your Wazuh server' }
 if ($Manager -notmatch '^[A-Za-z0-9.:-]{1,253}$') { throw "Server address looks wrong: $Manager" }
 if (Get-Service WazuhSvc -ErrorAction SilentlyContinue) { throw 'A Wazuh agent is already installed on this computer.' }
 
