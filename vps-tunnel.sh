@@ -25,13 +25,36 @@ ip link add dev wgtest0 type wireguard 2>/dev/null && ip link del wgtest0 || die
 
 umask 077; mkdir -p /etc/wireguard
 KEY=$(sed -n 's/^PrivateKey = //p' "$CONF" 2>/dev/null || true); [ -n "$KEY" ] || KEY=$(wg genkey)
-printf '[Interface]\nPrivateKey = %s\nAddress = %s/32\nListenPort = %s\n\n[Peer]\n# the Wazuh server\nPublicKey = %s\nAllowedIPs = %s.1/32\n' "$KEY" "$ME" "$PORT" "$SPUB" "$NET" > "$CONF"
+# A VPN on this VPS that takes all traffic (wg-quick style: "not fwmark X lookup TABLE") would
+# also swallow this tunnel's own replies. Giving this tunnel the same mark keeps its packets on
+# the normal route, the way that VPN does for its own. Incoming tunnel packets get the mark too,
+# so that a strict reverse-path filter does not throw them away.
+# Take an earlier version of this tunnel down with the settings it was started with.
+systemctl stop "wg-quick@$IF" 2>/dev/null || true; ip link del "$IF" 2>/dev/null || true
+MARK=$(ip -4 rule show | sed -n 's/.*not from all fwmark \(0x[0-9a-f]*\) lookup.*/\1/p' | sed -n 1p)
+UPLINK=$(ip -4 route show default table main | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sed -n 1p)
+{
+  printf '[Interface]\nPrivateKey = %s\nAddress = %s/32\nListenPort = %s\n' "$KEY" "$ME" "$PORT"
+  if [ -n "$MARK" ]; then
+    printf 'FwMark = %s\n' "$MARK"
+    if [ -n "$UPLINK" ] && command -v nft >/dev/null; then
+      printf "PostUp = nft 'add table inet wgsiem; flush table inet wgsiem; add chain inet wgsiem pre { type filter hook prerouting priority -140; }; add rule inet wgsiem pre iifname \"%s\" udp dport %s meta mark set %s'\n" "$UPLINK" "$PORT" "$MARK"
+      printf 'PreDown = nft delete table inet wgsiem 2>/dev/null || true\n'
+    fi
+  fi
+  printf '\n[Peer]\n# the Wazuh server\nPublicKey = %s\nAllowedIPs = %s.1/32\n' "$SPUB" "$NET"
+} > "$CONF"
+[ -z "$MARK" ] || echo "A full-tunnel VPN is active here (mark $MARK): this tunnel's own packets are kept off it."
 PUB=$(printf '%s' "$KEY" | wg pubkey); unset KEY
 systemctl enable -q "wg-quick@$IF"; systemctl restart "wg-quick@$IF"
 
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then ufw allow "$PORT/udp" >/dev/null && echo "ufw: opened UDP $PORT"; fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port="$PORT/udp" && firewall-cmd -q --reload && echo "firewalld: opened UDP $PORT"; fi
 
+if command -v nft >/dev/null && nft list ruleset 2>/dev/null | grep -E 'hook output .*policy drop' >/dev/null; then
+  echo "NOTE: this VPS has a firewall that blocks outgoing traffic by default (a VPN kill switch?)."
+  echo "      The agent will only get through if that firewall allows traffic leaving through $IF."
+fi
 ADDR=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
 echo
 echo "Tunnel endpoint is up: $IF, address $ME, UDP port $PORT."
