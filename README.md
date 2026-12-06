@@ -10,13 +10,13 @@ password.
 ## Windows (PowerShell as Administrator)
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v1/install.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v2/install.ps1)))
 ```
 
 ## Linux (Debian/Ubuntu, Fedora/RHEL family; x86_64 and arm64)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v1/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v2/install.sh | sudo bash
 ```
 
 ## What the scripts do
@@ -28,15 +28,45 @@ curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v
 - After a successful enrolment the stored copy of the enrolment password is deleted
   from the computer.
 - The scripts refuse to run if an agent is already installed.
+- The agent is set to keep up to 100,000 events while the server cannot be reached and
+  to send them once it is back. With Wazuh's defaults an agent keeps only about 1,000
+  and drops the rest. (Two settings: `logcollector.queue_size` and the `client_buffer`
+  queue size.)
+
+## Computers that already have the agent (Windows)
+
+Raises the same two settings on an agent that is already installed, then restarts it.
+PowerShell as Administrator:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v2/tune.ps1)))
+```
+
+## A server at home, agents on the internet (`vps-tunnel.sh`)
+
+For a Wazuh server behind a home router and agents on rented servers: the home server
+dials out to each rented server over WireGuard, so no port is opened at home. On the
+rented server (Debian/Ubuntu or Fedora family, as root), with a number from 1 to 50
+that is different for each one and the home server's WireGuard public key:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v2/vps-tunnel.sh | sudo bash -s -- NUMBER SERVER-PUBLIC-KEY
+```
+
+It installs WireGuard, creates the interface `wg-siem` (address `10.99.0.(10+NUMBER)`,
+UDP port 51820, only the home server as peer) and prints its own public key. The home
+side (peer entries, and firewall rules that let the tunnel reach only the agent ports)
+is yours to set up and is not part of this repository. Afterwards install the agent
+with the Linux line above, giving the home server's tunnel address as the server.
 
 ## Stricter use
 
-The lines above follow the `v1` tag. To run exactly the file you reviewed, replace
-`v1` in the link with the full commit hash. The server address can also be given up
+The lines above follow the `v2` tag. To run exactly the file you reviewed, replace
+`v2` in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
 ## Notes
 
 - The agent version must not be newer than the Wazuh server.
-- Tested: the Linux script on Fedora (rpm). The Debian path and the Windows script
-  follow the same steps but have had less testing.
+- Tested: the Linux script on Fedora (rpm) and the tunnel script on Fedora. The Debian
+  path and the Windows scripts follow the same steps but have had less testing.

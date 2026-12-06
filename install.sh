@@ -66,6 +66,13 @@ export WAZUH_MANAGER="$MANAGER" WAZUH_AGENT_NAME="$NAME" WAZUH_REGISTRATION_PASS
 if [ "$KIND" = deb ]; then DEBIAN_FRONTEND=noninteractive dpkg -i "$PKG"; else rpm -i --quiet "$PKG"; fi
 unset WAZUH_REGISTRATION_PASSWORD PW
 
+# Keep up to 100000 events while the server cannot be reached. With the defaults the agent
+# holds only about 1000 and drops the rest. Both settings are needed.
+sed -i '/^logcollector\.queue_size=/d' /var/ossec/etc/local_internal_options.conf
+echo 'logcollector.queue_size=100000' >> /var/ossec/etc/local_internal_options.conf
+sed -i '/<client_buffer>/,/<\/client_buffer>/s|<queue_size>[0-9]*</queue_size>|<queue_size>100000</queue_size>|' /var/ossec/etc/ossec.conf
+grep -q '<queue_size>100000</queue_size>' /var/ossec/etc/ossec.conf || echo "note: could not raise the agent buffer in ossec.conf"
+
 systemctl daemon-reload
 systemctl enable --now wazuh-agent
 
