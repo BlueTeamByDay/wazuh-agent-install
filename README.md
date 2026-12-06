@@ -10,14 +10,17 @@ password.
 ## Windows (PowerShell as Administrator)
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v3/install.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v4/install.ps1)))
 ```
 
 ## Linux (Debian/Ubuntu, Fedora/RHEL family; x86_64 and arm64)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v3/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v4/install.sh | sudo bash
 ```
+
+If an attempt on Debian or Ubuntu ends without enrolling, run the same line again: it clears
+the unfinished install first. An agent that is already enrolled is left alone.
 
 ## What the scripts do
 
@@ -39,7 +42,7 @@ Raises the same two settings on an agent that is already installed, then restart
 PowerShell as Administrator:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v3/tune.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v4/tune.ps1)))
 ```
 
 ## A server at home, agents on the internet (`vps-tunnel.sh`)
@@ -50,7 +53,7 @@ rented server (Debian/Ubuntu or Fedora family, as root), with a number from 1 to
 that is different for each one and the home server's WireGuard public key:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v3/vps-tunnel.sh | sudo bash -s -- NUMBER SERVER-PUBLIC-KEY
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v4/vps-tunnel.sh | sudo bash -s -- NUMBER SERVER-PUBLIC-KEY
 ```
 
 It installs WireGuard, creates the interface `wg-siem` (address `10.99.0.(10+NUMBER)`,
@@ -65,12 +68,13 @@ with the Linux line above, giving the home server's tunnel address as the server
 
 ## Stricter use
 
-The lines above follow the `v3` tag. To run exactly the file you reviewed, replace
-`v3` in the link with the full commit hash. The server address can also be given up
+The lines above follow the `v4` tag. To run exactly the file you reviewed, replace
+`v4` in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
 ## Notes
 
 - The agent version must not be newer than the Wazuh server.
-- Tested: the Linux script on Fedora (rpm) and the tunnel script on Fedora. The Debian
-  path and the Windows scripts follow the same steps but have had less testing.
+- Tested: the Linux script on Fedora (rpm), its clean-up of an unfinished install on
+  Debian 13, and the tunnel script on Fedora. The rest of the Debian path and the Windows
+  scripts follow the same steps but have had less testing.

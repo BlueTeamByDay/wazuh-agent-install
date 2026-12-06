@@ -15,6 +15,19 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 MANAGER="${1:-}"; NAME="${2:-}"
 [ "$(id -u)" = 0 ] || die "run this with sudo"
+# An earlier agent install that never enrolled (it has no agent key) is cleared away first.
+# An enrolled agent, or anything else in /var/ossec, is left alone.
+if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -W -f='${Status}' wazuh-agent 2>/dev/null | grep -v 'not-installed' >/dev/null; then
+  [ ! -s /var/ossec/etc/client.keys ] || die "a Wazuh agent is already installed and enrolled here"
+  echo "Removing an earlier agent install that never enrolled..."
+  systemctl stop wazuh-agent >/dev/null 2>&1 || true
+  pkill -f '^/var/ossec/bin/wazuh-' 2>/dev/null || true
+  # The package's own removal steps fail when files are missing, so they are skipped
+  # and the leftovers are cleared here instead.
+  rm -f /var/lib/dpkg/info/wazuh-agent.prerm /var/lib/dpkg/info/wazuh-agent.postrm
+  dpkg --purge --force-remove-reinstreq wazuh-agent >/dev/null 2>&1 || die "could not remove the earlier install"
+  rm -rf /var/ossec /etc/audit/plugins.d/af_wazuh.conf /etc/audisp/plugins.d/af_wazuh.conf
+fi
 [ ! -e /var/ossec ] || die "/var/ossec already exists: a Wazuh agent or server is already installed here"
 [ -r /dev/tty ] || die "no terminal to ask questions on"
 [ -n "$MANAGER" ] || read -r -p "Address of your Wazuh server: " MANAGER </dev/tty
@@ -62,6 +75,10 @@ if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$PKG" "$URL"; else wget 
 echo "$SUM  $PKG" | sha256sum -c --quiet - || die "checksum mismatch: the download is not the reviewed package"
 echo "Checksum OK."
 
+# the package needs these three; a minimal system may not have them
+if [ "$KIND" = deb ] && ! dpkg -s lsb-release adduser procps >/dev/null 2>&1; then
+  apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lsb-release adduser procps >/dev/null
+fi
 export WAZUH_MANAGER="$MANAGER" WAZUH_AGENT_NAME="$NAME" WAZUH_REGISTRATION_PASSWORD="$PW"
 if [ "$KIND" = deb ]; then DEBIAN_FRONTEND=noninteractive dpkg -i "$PKG"; else rpm -i --quiet "$PKG"; fi
 unset WAZUH_REGISTRATION_PASSWORD PW
