@@ -326,12 +326,12 @@ function Test-SysmonConfig([string]$exe, [string]$configText) {
   foreach ($g in $cfg.Sysmon.EventFiltering.RuleGroup) {
     foreach ($ev in $g.ChildNodes) {
       if ($ev.NodeType -ne 'Element') { continue }
-      if (-not $fields.ContainsKey($ev.Name)) { $problems += "this Sysmon does not know the event type $($ev.Name)"; continue }
-      if ($ev.onmatch -notin 'include', 'exclude') { $problems += "$($ev.Name): onmatch must be include or exclude" }
+      if (-not $fields.ContainsKey($ev.LocalName)) { $problems += "this Sysmon does not know the event type $($ev.LocalName)"; continue }
+      if ($ev.onmatch -notin 'include', 'exclude') { $problems += "$($ev.LocalName): onmatch must be include or exclude" }
       foreach ($f in $ev.ChildNodes) {
         if ($f.NodeType -ne 'Element') { continue }
-        if (-not $fields[$ev.Name].ContainsKey($f.Name)) { $problems += "$($ev.Name): this Sysmon does not know the field $($f.Name)" }
-        if ($f.condition -notin $conds) { $problems += "$($ev.Name)/$($f.Name): unknown condition '$($f.condition)'" }
+        if (-not $fields[$ev.LocalName].ContainsKey($f.LocalName)) { $problems += "$($ev.LocalName): this Sysmon does not know the field $($f.LocalName)" }
+        if ($f.condition -notin $conds) { $problems += "$($ev.LocalName)/$($f.LocalName): unknown condition '$($f.condition)'" }
       }
     }
   }
