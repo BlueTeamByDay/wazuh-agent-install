@@ -429,8 +429,10 @@ if ($Check) {
     try { [void][xml]("<r>" + ($two -replace '<!--[\s\S]*?-->', '') + "</r>"); $xmlOk = $true } catch { $xmlOk = $false }
     Write-Host "Agent configuration change: well-formed=$xmlOk  same when run twice=$($one -eq $two)  removable=$($gone.Trim() -eq $sample.Trim())  logs added=$(([regex]::Matches($two, '<localfile>')).Count - 1)  Security log events left out=$quietOk"
     foreach ($c in $Channels) {
-      $l = Get-WinEvent -ListLog $c.name -ErrorAction SilentlyContinue
-      Write-Host ("   log {0}: {1}" -f $c.name, $(if ($l) { "exists, enabled=$($l.IsEnabled)" } else { 'not on this computer (yet)' }))
+      $l = $null; $why = 'not on this computer (yet)'
+      try { $l = Get-WinEvent -ListLog $c.name -ErrorAction Stop }
+      catch { if ("$_" -match 'unauthorized|denied') { $why = 'there, but it can only be looked at as Administrator' } }
+      Write-Host ("   log {0}: {1}" -f $c.name, $(if ($l) { "exists, enabled=$($l.IsEnabled)" } else { $why }))
     }
     if ($problems.Count -or -not $xmlOk -or $one -ne $two -or -not $quietOk -or $gone.Trim() -ne $sample.Trim()) { Write-Host 'CHECK FAILED: do not install yet; send these lines to whoever set this up.' -ForegroundColor Yellow }
     else { Write-Host 'CHECK OK: nothing was changed.' -ForegroundColor Green }
