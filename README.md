@@ -110,10 +110,16 @@ On the laptop (Windows, PowerShell as Administrator), with that address:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v7/roam.ps1))) -Relay ADDRESS
 ```
 
-It adds the address as a second server in the agent's configuration and restarts the
+On a Linux computer (as root), for example a rented server whose own tunnel is down:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v8/roam.sh | sudo bash -s -- ADDRESS
+```
+
+Both add the address as a second server in the agent's configuration and restart the
 agent. The agent still tries its first server first, so at home nothing changes. Use
-`-Check` instead of `-Relay ADDRESS` to see how the agent is connected, `-Remove` to take
-the second server out.
+`-Check` (Windows) or `check` (Linux) instead of the address to see how the agent is
+connected, `-Remove` or `remove` to take the second server out.
 
 ## Updates on request (`patch.sh`, `patch.ps1`)
 
@@ -152,7 +158,7 @@ with a trial `check`. To take it off again, add `-s -- remove` after `bash` (Lin
 
 ## Stricter use
 
-The lines above follow a tag (`v4` to `v7`). To run exactly the file you reviewed, replace
+The lines above follow a tag (`v4` to `v8`). To run exactly the file you reviewed, replace
 the tag in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
@@ -166,5 +172,6 @@ front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
   apt on Debian 13 and Ubuntu 24.04. `patch.ps1`: installed on Windows 11, with its `check`
   run as SYSTEM; its update words have not been run for real yet.
 - Tested for the rest: `visibility.ps1` on Windows 11 (Sysmon 15.22). `relay.sh` on Fedora
-  with a stand-in server (one address, data passed through, removal); its Tailscale mode and
-  `roam.ps1` have had less testing.
+  with a stand-in server (one address, data passed through, removal); its Tailscale mode has had
+  less testing. `roam.ps1` and `roam.sh`: their changes to the configuration on samples, not
+  yet against a running agent.
