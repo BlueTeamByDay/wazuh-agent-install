@@ -85,6 +85,36 @@ firewall must allow traffic leaving through `wg-siem`; the script tells you when
 sees one. Afterwards install the agent
 with the Linux line above, giving the home server's tunnel address as the server.
 
+## Laptops away from home (`relay.sh`, `roam.ps1`)
+
+With the tunnel above, a rented server can also pass agent traffic on to the home server,
+so a laptop keeps reporting when it is not at home. Nothing is opened at home.
+
+On the rented server (as root). Without a word after `bash` it listens only on that server's
+Tailscale address, so only your own devices can reach the port:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v7/relay.sh | sudo bash
+```
+
+Add `-s -- public` after `bash` to listen on every address instead (this puts the Wazuh
+agent port on the internet through that server), an IPv4 address of the server to listen
+only there, or `-s -- remove` to take it off. It prints the address to give to the laptop.
+The passing-on is done by systemd's own proxy running without rights; no routing or NAT is
+switched on, and nothing is decrypted on the way. On a system with SELinux enforcing the
+proxy is not allowed to listen on port 1514; the script says so and leaves nothing behind.
+
+On the laptop (Windows, PowerShell as Administrator), with that address:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v7/roam.ps1))) -Relay ADDRESS
+```
+
+It adds the address as a second server in the agent's configuration and restarts the
+agent. The agent still tries its first server first, so at home nothing changes. Use
+`-Check` instead of `-Relay ADDRESS` to see how the agent is connected, `-Remove` to take
+the second server out.
+
 ## Updates on request (`patch.sh`, `patch.ps1`)
 
 Lets the Wazuh server ask a computer to update itself. Nothing runs on a schedule and
@@ -122,7 +152,7 @@ with a trial `check`. To take it off again, add `-s -- remove` after `bash` (Lin
 
 ## Stricter use
 
-The lines above follow a tag (`v4`, `v5` or `v6`). To run exactly the file you reviewed, replace
+The lines above follow a tag (`v4` to `v7`). To run exactly the file you reviewed, replace
 the tag in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
@@ -133,5 +163,8 @@ front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
   Debian 13, and the tunnel script on Fedora. The rest of the Debian path and the Windows
   scripts follow the same steps but have had less testing.
 - Tested for the update scripts: `patch.sh` end to end on Fedora, and its worker with real
-  apt on Debian 13 and Ubuntu 24.04. `patch.ps1`: its `check` on Windows 11 as a normal
-  user; the install itself and the run as SYSTEM have not been tested yet.
+  apt on Debian 13 and Ubuntu 24.04. `patch.ps1`: installed on Windows 11, with its `check`
+  run as SYSTEM; its update words have not been run for real yet.
+- Tested for the rest: `visibility.ps1` on Windows 11 (Sysmon 15.22). `relay.sh` on Fedora
+  with a stand-in server (one address, data passed through, removal); its Tailscale mode and
+  `roam.ps1` have had less testing.
