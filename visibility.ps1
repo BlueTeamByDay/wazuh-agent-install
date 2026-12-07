@@ -172,6 +172,8 @@ $SysmonConfig = @'
       <FileCreate onmatch="exclude">
         <Image condition="is">C:\Windows\servicing\TrustedInstaller.exe</Image>
         <Image condition="end with">\TiWorker.exe</Image>
+        <!-- the empty test file PowerShell writes and deletes every time it starts -->
+        <TargetFilename condition="contains">\__PSScriptPolicyTest_</TargetFilename>
         <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
         <TargetFilename condition="begin with">C:\Windows\WinSxS\</TargetFilename>
       </FileCreate>
