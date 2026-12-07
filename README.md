@@ -45,6 +45,25 @@ PowerShell as Administrator:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v4/tune.ps1)))
 ```
 
+## More detail from Windows computers (`visibility.ps1`)
+
+Out of the box the agent sends three Windows logs (Security, Application, System). This
+adds Sysmon (Microsoft Sysinternals, downloaded from Microsoft and checked for Microsoft's
+signature) with a configuration that records program starts with command line and hash,
+network connections of everything except web browsers, DNS lookups, new drivers, code
+injection, access to the password store, new program and script files, autostart changes
+in the registry and downloaded files. It also switches on PowerShell script logging and a
+few audit settings, and tells the agent to send the Sysmon, PowerShell, Defender, firewall
+and Remote Desktop logs. It does not record keystrokes, the clipboard or file contents.
+PowerShell as Administrator:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v6/visibility.ps1)))
+```
+
+Add `-Check` after the last bracket to see whether it would work without changing
+anything (no Administrator needed), or `-Remove` to take it off again.
+
 ## A server at home, agents on the internet (`vps-tunnel.sh`)
 
 For a Wazuh server behind a home router and agents on rented servers: the home server
@@ -103,7 +122,7 @@ with a trial `check`. To take it off again, add `-s -- remove` after `bash` (Lin
 
 ## Stricter use
 
-The lines above follow a tag (`v4` or `v5`). To run exactly the file you reviewed, replace
+The lines above follow a tag (`v4`, `v5` or `v6`). To run exactly the file you reviewed, replace
 the tag in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
