@@ -285,13 +285,23 @@ function Get-SysmonFile([string]$dir) {
   return $exe
 }
 
+function Read-ToolOutput([string]$file) {
+  # Sysinternals programs write 16-bit text when their output goes to a file; others write 8-bit.
+  $b = [IO.File]::ReadAllBytes($file)
+  if ($b.Length -ge 2 -and $b[0] -eq 0xFF -and $b[1] -eq 0xFE) { return [Text.Encoding]::Unicode.GetString($b, 2, $b.Length - 2) }
+  if ($b.Length -ge 4 -and $b[1] -eq 0 -and $b[3] -eq 0) { return [Text.Encoding]::Unicode.GetString($b) }
+  return [Text.Encoding]::UTF8.GetString($b)
+}
+
 function Run-Tool([string]$exe, [string[]]$arguments, [int]$seconds) {
   # Runs a console program, gives up after $seconds; returns its exit code and what it printed.
   $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
   try {
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+    $null = $p.Handle                    # without this, Windows PowerShell 5.1 loses the exit code
     if (-not $p.WaitForExit($seconds * 1000)) { try { $p.Kill() } catch { }; return @{ code = -1; text = "no answer within $seconds seconds" } }
-    return @{ code = $p.ExitCode; text = ([IO.File]::ReadAllText($o) + [IO.File]::ReadAllText($e)) }
+    $p.WaitForExit()
+    return @{ code = $p.ExitCode; text = ((Read-ToolOutput $o) + (Read-ToolOutput $e)) }
   } finally { Remove-Item $o, $e -Force -ErrorAction SilentlyContinue }
 }
 
