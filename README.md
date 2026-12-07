@@ -54,11 +54,13 @@ network connections of everything except web browsers, DNS lookups, new drivers,
 injection, access to the password store, new program and script files, autostart changes
 in the registry and downloaded files. It also switches on PowerShell script logging and a
 few audit settings, and tells the agent to send the Sysmon, PowerShell, Defender, firewall
-and Remote Desktop logs. It does not record keystrokes, the clipboard or file contents.
+and Remote Desktop logs, and to stop sending four kinds of Security log events that are
+noise or that Sysmon records better (5154, 5158, 4688, 4689). It does not record
+keystrokes, the clipboard or file contents.
 PowerShell as Administrator:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v6/visibility.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v9/visibility.ps1)))
 ```
 
 Add `-Check` after the last bracket to see whether it would work without changing
@@ -158,7 +160,7 @@ with a trial `check`. To take it off again, add `-s -- remove` after `bash` (Lin
 
 ## Stricter use
 
-The lines above follow a tag (`v4` to `v8`). To run exactly the file you reviewed, replace
+The lines above follow a tag (`v4` to `v9`). To run exactly the file you reviewed, replace
 the tag in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 

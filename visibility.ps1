@@ -23,7 +23,9 @@ What it does:
   3. Switches on a few Windows audit settings that are off by default: changes to user
      accounts and groups, new scheduled tasks, changes to the audit settings themselves.
   4. Tells the Wazuh agent to also send these Windows logs: Sysmon, PowerShell, Microsoft
-     Defender, firewall rule changes, Remote Desktop sessions. Then restarts the agent.
+     Defender, firewall rule changes, Remote Desktop sessions. Tells it to stop sending four
+     kinds of Security log events that Sysmon makes redundant or that are only noise (5154,
+     5158, 4688, 4689). Then restarts the agent.
 #>
 param([switch]$Remove, [switch]$Check)
 $ErrorActionPreference = 'Stop'
@@ -38,9 +40,10 @@ $SysmonConfig = @'
   <CheckRevocation/>
   <EventFiltering>
 
-    <!-- 1: every program start -->
+    <!-- 1: every program start, except the console window helper Windows starts next to each command-line program -->
     <RuleGroup name="" groupRelation="or">
       <ProcessCreate onmatch="exclude">
+        <CommandLine condition="is">\??\C:\WINDOWS\system32\conhost.exe 0xffffffff -ForceV1</CommandLine>
       </ProcessCreate>
     </RuleGroup>
 
@@ -50,7 +53,9 @@ $SysmonConfig = @'
       </FileCreateTime>
     </RuleGroup>
 
-    <!-- 3: network connections, except web browsers, the usual chat and sync programs, and this computer talking to itself -->
+    <!-- 3: network connections, except web browsers, the usual chat and sync programs, this computer talking to
+         itself, Windows' own name lookups (those are recorded as event 22), name discovery on the local network,
+         and the Tailscale service -->
     <RuleGroup name="" groupRelation="or">
       <NetworkConnect onmatch="exclude">
         <Image condition="end with">\chrome.exe</Image>
@@ -69,6 +74,16 @@ $SysmonConfig = @'
         <Image condition="end with">\steam.exe</Image>
         <Image condition="end with">\steamwebhelper.exe</Image>
         <Image condition="end with">\wazuh-agent.exe</Image>
+        <Image condition="is">C:\Program Files\Tailscale\tailscaled.exe</Image>
+        <Rule groupRelation="and">
+          <Image condition="is">C:\Windows\System32\svchost.exe</Image>
+          <DestinationPort condition="is">53</DestinationPort>
+        </Rule>
+        <DestinationPort condition="is">137</DestinationPort>
+        <DestinationPort condition="is">138</DestinationPort>
+        <DestinationPort condition="is">1900</DestinationPort>
+        <DestinationPort condition="is">5353</DestinationPort>
+        <DestinationPort condition="is">5355</DestinationPort>
         <DestinationIp condition="begin with">127.</DestinationIp>
         <DestinationIp condition="is">::1</DestinationIp>
         <DestinationIp condition="is">0:0:0:0:0:0:0:1</DestinationIp>
@@ -211,9 +226,11 @@ $SysmonConfig = @'
       </WmiEvent>
     </RuleGroup>
 
-    <!-- 22: DNS lookups: all -->
+    <!-- 22: DNS lookups: all, except the ones Sysmon itself makes -->
     <RuleGroup name="" groupRelation="or">
       <DnsQuery onmatch="exclude">
+        <Image condition="is">C:\Windows\Sysmon64.exe</Image>
+        <Image condition="is">C:\Windows\Sysmon.exe</Image>
       </DnsQuery>
     </RuleGroup>
 
@@ -254,6 +271,10 @@ $Channels = @(
   @{ name = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational' },
   @{ name = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' }
 )
+# Events of the Security log the agent should stop sending once Sysmon runs: 5158 and 5154 (a program
+# was allowed to use a local port: thousands, no use), 4688 and 4689 (program start and exit: Sysmon
+# records every start with command line and hash)
+$QuietSecurity = 5158, 5154, 4688, 4689
 # Windows audit settings to switch on (by their fixed identifiers, so that this works in every language)
 $Audit = @(
   @{ name = 'User Account Management';    id = '{0CCE9235-69AE-11D9-BED3-505054503030}'; failure = $true },
@@ -328,10 +349,18 @@ function Test-SysmonConfig([string]$exe, [string]$configText) {
       if ($ev.NodeType -ne 'Element') { continue }
       if (-not $fields.ContainsKey($ev.LocalName)) { $problems += "this Sysmon does not know the event type $($ev.LocalName)"; continue }
       if ($ev.onmatch -notin 'include', 'exclude') { $problems += "$($ev.LocalName): onmatch must be include or exclude" }
-      foreach ($f in $ev.ChildNodes) {
-        if ($f.NodeType -ne 'Element') { continue }
-        if (-not $fields[$ev.LocalName].ContainsKey($f.LocalName)) { $problems += "$($ev.LocalName): this Sysmon does not know the field $($f.LocalName)" }
-        if ($f.condition -notin $conds) { $problems += "$($ev.LocalName)/$($f.LocalName): unknown condition '$($f.condition)'" }
+      foreach ($n in $ev.ChildNodes) {
+        if ($n.NodeType -ne 'Element') { continue }
+        $leaves = @($n)
+        if ($n.LocalName -eq 'Rule') {            # several conditions that must hold together
+          if ($n.groupRelation -notin 'and', 'or') { $problems += "$($ev.LocalName)/Rule: groupRelation must be and or or" }
+          if ($have -lt [version]'4.22') { $problems += "$($ev.LocalName)/Rule: this Sysmon is too old for grouped conditions" }
+          $leaves = @($n.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+        }
+        foreach ($f in $leaves) {
+          if (-not $fields[$ev.LocalName].ContainsKey($f.LocalName)) { $problems += "$($ev.LocalName): this Sysmon does not know the field $($f.LocalName)" }
+          if ($f.condition -notin $conds) { $problems += "$($ev.LocalName)/$($f.LocalName): unknown condition '$($f.condition)'" }
+        }
       }
     }
   }
@@ -358,6 +387,20 @@ function Set-AgentBlock([string]$confText, [string]$block) {
   return $text + "`r`n"
 }
 
+function Set-SecurityQuery([string]$confText, [bool]$quiet) {
+  # In the agent's entry for the Security log: adds "and EventID != N" for the events in $QuietSecurity
+  # ($quiet) or takes exactly those out again. An entry written in another form is left as it is.
+  $rx = [regex]'<localfile>(?:(?!</localfile>)[\s\S])*?<location>\s*Security\s*</location>(?:(?!</localfile>)[\s\S])*?<query>\s*Event/System\[([^\]]*)\]\s*</query>'
+  $m = $rx.Match($confText)
+  if (-not $m.Success) { return $confText }
+  $q = $m.Groups[1].Value
+  foreach ($id in $QuietSecurity) { $q = [regex]::Replace($q, '\s+and\s+EventID\s*!=\s*' + $id + '(?!\d)', '') }
+  if ($quiet) {
+    foreach ($id in $QuietSecurity) { if ($q -notmatch ('EventID\s*!=\s*' + $id + '(?!\d)')) { $q = $q.TrimEnd() + " and EventID != $id" } }
+  }
+  return $confText.Substring(0, $m.Groups[1].Index) + $q + $confText.Substring($m.Groups[1].Index + $m.Groups[1].Length)
+}
+
 function Test-Admin {
   $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
   return $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -376,17 +419,18 @@ if ($Check) {
     $problems = @(Test-SysmonConfig $exe $SysmonConfig)
     if ($problems.Count) { Write-Host 'Configuration: PROBLEMS' -ForegroundColor Yellow; $problems | ForEach-Object { Write-Host "   $_" } }
     else { Write-Host 'Configuration: every event type, field and condition in it is known to this Sysmon version' }
-    $sample = "<ossec_config>`r`n  <localfile>`r`n    <location>Security</location>`r`n    <log_format>eventchannel</log_format>`r`n  </localfile>`r`n</ossec_config>`r`n"
-    $one = Set-AgentBlock $sample (Get-AgentBlock $sample)
-    $two = Set-AgentBlock $one (Get-AgentBlock $one)
-    $gone = Set-AgentBlock $two ''
+    $sample = "<ossec_config>`r`n  <localfile>`r`n    <location>Security</location>`r`n    <log_format>eventchannel</log_format>`r`n    <query>Event/System[EventID != 5145 and EventID != 5156 and`r`n      EventID != 5152 and EventID != 5157]</query>`r`n  </localfile>`r`n</ossec_config>`r`n"
+    $one = Set-SecurityQuery (Set-AgentBlock $sample (Get-AgentBlock $sample)) $true
+    $two = Set-SecurityQuery (Set-AgentBlock $one (Get-AgentBlock $one)) $true
+    $gone = Set-SecurityQuery (Set-AgentBlock $two '') $false
+    $quietOk = @($QuietSecurity | Where-Object { $two -notmatch ('and EventID != ' + $_ + '(?!\d)') }).Count -eq 0
     try { [void][xml]("<r>" + ($two -replace '<!--[\s\S]*?-->', '') + "</r>"); $xmlOk = $true } catch { $xmlOk = $false }
-    Write-Host "Agent configuration change: well-formed=$xmlOk  same when run twice=$($one -eq $two)  removable=$($gone.Trim() -eq $sample.Trim())  logs added=$(([regex]::Matches($two, '<localfile>')).Count - 1)"
+    Write-Host "Agent configuration change: well-formed=$xmlOk  same when run twice=$($one -eq $two)  removable=$($gone.Trim() -eq $sample.Trim())  logs added=$(([regex]::Matches($two, '<localfile>')).Count - 1)  Security log events left out=$quietOk"
     foreach ($c in $Channels) {
       $l = Get-WinEvent -ListLog $c.name -ErrorAction SilentlyContinue
       Write-Host ("   log {0}: {1}" -f $c.name, $(if ($l) { "exists, enabled=$($l.IsEnabled)" } else { 'not on this computer (yet)' }))
     }
-    if ($problems.Count -or -not $xmlOk -or $one -ne $two) { Write-Host 'CHECK FAILED: do not install yet; send these lines to whoever set this up.' -ForegroundColor Yellow }
+    if ($problems.Count -or -not $xmlOk -or $one -ne $two -or -not $quietOk -or $gone.Trim() -ne $sample.Trim()) { Write-Host 'CHECK FAILED: do not install yet; send these lines to whoever set this up.' -ForegroundColor Yellow }
     else { Write-Host 'CHECK OK: nothing was changed.' -ForegroundColor Green }
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
   return
@@ -417,7 +461,7 @@ if ($Remove) {
   } else { Write-Host 'Sysmon was not installed.' }
   Remove-ItemProperty -Path $psKey -Name 'EnableScriptBlockLogging' -ErrorAction SilentlyContinue
   $text = [IO.File]::ReadAllText($conf)
-  $new = Set-AgentBlock $text ''
+  $new = Set-SecurityQuery (Set-AgentBlock $text '') $false
   if ($new.Trim() -ne $text.Trim()) {
     Copy-Item $conf "$conf.before-visibility-remove" -Force
     [IO.File]::WriteAllText($conf, $new, $utf8)
@@ -468,12 +512,12 @@ Write-Host "3. Windows audit settings switched on: $auditOk of $($Audit.Count)."
 
 # 4. the agent
 $text = [IO.File]::ReadAllText($conf)
-$new = Set-AgentBlock $text (Get-AgentBlock $text)
+$new = Set-SecurityQuery (Set-AgentBlock $text (Get-AgentBlock $text)) $true
 if ($new.Trim() -eq $text.Trim()) { Write-Host '4. The agent already sends these logs.' }
 else {
   Copy-Item $conf "$conf.before-visibility" -Force
   [IO.File]::WriteAllText($conf, $new, $utf8)
-  if (Restart-Agent "$conf.before-visibility") { Write-Host '4. The agent now also sends: Sysmon, PowerShell, Defender, firewall changes, Remote Desktop sessions.' }
+  if (Restart-Agent "$conf.before-visibility") { Write-Host '4. The agent now also sends: Sysmon, PowerShell, Defender, firewall changes, Remote Desktop sessions (and leaves out four noisy kinds of Security log events).' }
   else { throw 'The agent did not start with the changed configuration; the earlier one was put back. Sysmon itself is installed and running.' }
 }
 
