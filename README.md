@@ -66,10 +66,45 @@ firewall must allow traffic leaving through `wg-siem`; the script tells you when
 sees one. Afterwards install the agent
 with the Linux line above, giving the home server's tunnel address as the server.
 
+## Updates on request (`patch.sh`, `patch.ps1`)
+
+Lets the Wazuh server ask a computer to update itself. Nothing runs on a schedule and
+nothing ever restarts the computer or a service. The agent on that computer must accept
+commands from its server (active response enabled, which is the default).
+
+Linux (Debian/Ubuntu or Fedora family, as root):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v5/patch.sh | sudo bash
+```
+
+Windows (PowerShell as Administrator; programs are updated with winget):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlueTeamByDay/wazuh-agent-install/v5/patch.ps1)))
+```
+
+Each installs one script that the agent starts when the server sends the command
+`!siem-patch` (Linux) or `!siem-patch.cmd` (Windows) with exactly one word, for example
+through the server's API (`PUT /active-response`). Any other word is refused:
+
+| Word | What it does |
+| --- | --- |
+| `check` | Lists what is out of date. Changes nothing. |
+| `app.<name>` | Updates one program (Linux: package name; Windows: winget Id). |
+| `apps` | Updates every program (Linux: every package). |
+| `security` | Linux only: updates the packages that have a security update. |
+| `windows` | Windows only: installs the pending Windows updates (no drivers, no previews). |
+
+The result is written as lines beginning `siem-patch:` to the agent's
+`active-responses.log`, which the agent already sends to the server. Both installers end
+with a trial `check`. To take it off again, add `-s -- remove` after `bash` (Linux) or
+`-Remove` after the last bracket (Windows).
+
 ## Stricter use
 
-The lines above follow the `v4` tag. To run exactly the file you reviewed, replace
-`v4` in the link with the full commit hash. The server address can also be given up
+The lines above follow a tag (`v4` or `v5`). To run exactly the file you reviewed, replace
+the tag in the link with the full commit hash. The server address can also be given up
 front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 
 ## Notes
@@ -78,3 +113,6 @@ front: add `-Manager SERVER` (Windows) or `-s -- SERVER` after `bash` (Linux).
 - Tested: the Linux script on Fedora (rpm), its clean-up of an unfinished install on
   Debian 13, and the tunnel script on Fedora. The rest of the Debian path and the Windows
   scripts follow the same steps but have had less testing.
+- Tested for the update scripts: `patch.sh` end to end on Fedora, and its worker with real
+  apt on Debian 13 and Ubuntu 24.04. `patch.ps1`: its `check` on Windows 11 as a normal
+  user; the install itself and the run as SYSTEM have not been tested yet.
