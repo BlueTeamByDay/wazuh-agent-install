@@ -95,6 +95,14 @@ function Say([string]$kind, [hashtable]$fields) {
   for ($i = 0; $i -lt 5; $i++) { try { [IO.File]::AppendAllText($Log, $line + "`r`n", (New-Object Text.UTF8Encoding $false)); break } catch { Start-Sleep -Milliseconds 300 } }
 }
 function Short([string]$s, [int]$n) { $s = ($s -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n) } else { $s } }
+function Whole([string[]]$ids, [int]$n) {
+  # as many whole Ids as fit, then how many more there are: never half an Id
+  $out = @(); $len = 0
+  foreach ($x in $ids) { if (($len + $x.Length + 1) -gt $n) { break }; $out += $x; $len += $x.Length + 1 }
+  $s = $out -join ' '
+  if ($out.Count -lt @($ids).Count) { $s = ("$s (+$(@($ids).Count - $out.Count) more)").Trim() }
+  return $s
+}
 
 # ---------- programs (winget) ----------
 function Find-Winget {
@@ -193,7 +201,7 @@ function Do-Programs([string]$what) {
   $after = Get-Upgrades
   $f = @{ ok = ($failed -eq 0); updated = $done; failed = $failed; skipped = $skipped
           outdated_before = $before.items.Count; outdated_after = $after.items.Count
-          still = (Short (@($after.items | ForEach-Object { $_.id }) -join ' ') 600) }
+          still = (Whole @($after.items | ForEach-Object { $_.id }) 1500) }
   if ($Dry) { $f.updated = 0; $f.text = 'dry run: nothing was changed' }
   Say 'programs' $f
 }
