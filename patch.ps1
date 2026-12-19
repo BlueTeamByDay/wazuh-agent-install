@@ -1,6 +1,7 @@
 <#
 Lets your Wazuh server ask this computer to update itself, when the server's owner says so.
-Nothing here runs on a schedule and nothing ever restarts the computer.
+Nothing here runs on a schedule, and the script never restarts the computer. A program's own
+installer can still do that: the ones known to (see "apps" below) are left for you.
 
 Run in PowerShell as Administrator:
   & ([scriptblock]::Create((irm <raw-url>/patch.ps1)))
@@ -16,7 +17,11 @@ What it installs:
 The one word decides what happens; anything else is refused:
   check        list programs and Windows updates that are out of date. Changes nothing.
   app.<Id>     update one program (winget Id, for example app.Mozilla.Firefox)
-  apps         update every program winget can update
+  apps         update the programs winget can update, one at a time, reporting after each.
+               Left alone, and reported as skipped: drivers and firmware, programs whose
+               installer restarts the computer or needs someone at the screen, the Wazuh
+               agent, and every Id you list in C:\ProgramData\siem-patch\hold.txt (one per
+               line). app.<Id> still updates one of those when you ask for it by name.
   windows      install the Windows updates that Windows Update would install by itself
                (no drivers, no previews, no optional updates)
 Results are written as lines beginning "siem-patch:" to the agent's active-responses.log,
@@ -74,13 +79,14 @@ try {
 # ---- 2. the worker: runs as SYSTEM from the scheduled task ----
 $worker = @'
 # Does one request (see request.txt) and writes what happened to the agent's
-# active-responses.log, one short line per fact. Never restarts the computer.
+# active-responses.log, one short line per fact. Never restarts the computer itself.
 $ErrorActionPreference = 'Stop'
 $Data = Join-Path $env:ProgramData 'siem-patch'
 $Log  = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'active-responses.log'
 $Run  = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $Action = ''
 if ($env:SIEM_PATCH_TEST) { $Log = $env:SIEM_PATCH_TEST }      # for trying it out by hand: write to another file
+$Dry = [bool]$env:SIEM_PATCH_DRY                               # for trying it out by hand: update nothing, say what would be
 
 function Say([string]$kind, [hashtable]$fields) {
   $o = [ordered]@{ run = $Run; action = $Action; kind = $kind }
@@ -128,26 +134,68 @@ function Get-Upgrades {
   }
   return @{ code = $r.code; items = $items; tail = @($r.lines | Where-Object { $_.Trim() } | Select-Object -Last 2 | ForEach-Object { Short $_ 160 }) }
 }
+# "apps" leaves these alone. Their installers restart the computer, cut its screens or its
+# network, or wait for someone at the screen, whatever they are told. The agent must not get
+# ahead of its server. Asked for by name (app.<Id>), any of them is still updated.
+$HoldIds  = @{ 'ElectronicArts.EADesktop' = 'its installer restarts the computer'
+               'Adobe.CreativeCloud'      = 'its installer needs someone at the screen' }
+$HoldLike = '(?i)(driver|firmware|chipset|\bbios)'
+function Get-OwnerHold {
+  $f = Join-Path $Data 'hold.txt'
+  if (-not (Test-Path $f)) { return @() }
+  return @(Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' })
+}
+function Held($p) {
+  if ($HoldIds.ContainsKey($p.id)) { return $HoldIds[$p.id] }
+  if ($p.id -match '(?i)^Wazuh\.') { return 'the agent must match its server' }
+  if ($p.id -match $HoldLike -or $p.name -match $HoldLike) { return 'driver or firmware' }
+  if ($script:OwnerHold -contains $p.id) { return 'on the hold list of this computer' }
+  return $null
+}
+function Update-One($p) {
+  # One program, then one line about it at once: if its installer takes the computer down,
+  # the lines before it are already with the server and the last one names it.
+  Say 'trying' @{ id = $p.id; have = $p.have; want = $p.want }
+  if ($Dry) { Say 'program' @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want; updated = $false; text = 'dry run: nothing was changed' }; return $true }
+  $r = Run-Winget (@('upgrade', '--id', $p.id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'))
+  $f = @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want; updated = ($r.code -eq 0); exit = $r.code }
+  if ($r.code -ne 0) { $f.text = (@($r.lines | Where-Object { $_.Trim() } | Select-Object -Last 2 | ForEach-Object { Short $_ 160 }) -join ' | ') }
+  Say 'program' $f
+  return ($r.code -eq 0)
+}
 function Do-Programs([string]$what) {
   $script:Winget = Find-Winget
   if (-not $script:Winget) { Say 'programs' @{ ok = $false; text = 'winget is not installed on this computer' }; return }
+  $script:OwnerHold = Get-OwnerHold
   $before = Get-Upgrades
   if ($what -eq 'check') {
-    foreach ($p in $before.items) { Say 'program' @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want } }
-    Say 'programs' @{ ok = $true; outdated = $before.items.Count; text = ($before.tail -join ' | ') }
+    foreach ($p in $before.items) {
+      $f = @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want }
+      $why = Held $p; if ($why) { $f.held = $why }
+      Say 'program' $f
+    }
+    Say 'programs' @{ ok = $true; outdated = $before.items.Count; held = @($before.items | Where-Object { Held $_ }).Count; text = ($before.tail -join ' | ') }
     return
   }
-  $common = @('--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
-  if ($what -eq 'apps') { $r = Run-Winget (@('upgrade', '--all') + $common) }
-  else { $r = Run-Winget (@('upgrade', '--id', $what.Substring(4), '--exact') + $common) }
-  $after = Get-Upgrades
-  $still = @($after.items | ForEach-Object { $_.id })
-  foreach ($p in $before.items) {
-    if ($what -ne 'apps' -and $p.id -ne $what.Substring(4)) { continue }
-    Say 'program' @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want; updated = ($still -notcontains $p.id) }
+  $done = 0; $failed = 0; $skipped = 0
+  if ($what -eq 'apps') {
+    foreach ($p in $before.items) {
+      $why = Held $p
+      if ($why) { Say 'program' @{ name = (Short $p.name 60); id = $p.id; have = $p.have; want = $p.want; updated = $false; skipped = $why }; $skipped++; continue }
+      if (Update-One $p) { $done++ } else { $failed++ }
+    }
+  } else {
+    $id = $what.Substring(4)
+    $p = @($before.items | Where-Object { $_.id -eq $id })[0]
+    if (-not $p) { $p = @{ name = $id; id = $id; have = ''; want = '' } }      # not listed as out of date: winget says why
+    if (Update-One $p) { $done++ } else { $failed++ }
   }
-  Say 'programs' @{ ok = ($r.code -eq 0); exit = $r.code; outdated_before = $before.items.Count; outdated_after = $after.items.Count
-                    text = (@($r.lines | Where-Object { $_.Trim() } | Select-Object -Last 3 | ForEach-Object { Short $_ 160 }) -join ' | ') }
+  $after = Get-Upgrades
+  $f = @{ ok = ($failed -eq 0); updated = $done; failed = $failed; skipped = $skipped
+          outdated_before = $before.items.Count; outdated_after = $after.items.Count
+          still = (Short (@($after.items | ForEach-Object { $_.id }) -join ' ') 600) }
+  if ($Dry) { $f.updated = 0; $f.text = 'dry run: nothing was changed' }
+  Say 'programs' $f
 }
 
 # ---------- Windows itself (Windows Update) ----------
@@ -184,7 +232,7 @@ function Restart-Pending {
 try {
   if ($args.Count -gt 0) { $Action = [string]$args[0] } else { $Action = ([IO.File]::ReadAllText((Join-Path $Data 'request.txt'))).Trim() }
   if ($Action -cnotmatch '^(check|apps|windows|app\.[A-Za-z0-9][A-Za-z0-9._+-]{1,80})$') { $bad = Short $Action 40; $Action = 'refused'; throw "not a known request: $bad" }
-  Say 'start' @{ computer = $env:COMPUTERNAME; as = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+  Say 'start' @{ computer = $env:COMPUTERNAME; as = [Security.Principal.WindowsIdentity]::GetCurrent().Name; script = 10 }
   if ($Action -eq 'check') { Do-Programs 'check'; Do-Windows $false }
   elseif ($Action -eq 'windows') { Do-Windows $true }
   else { Do-Programs $Action }
